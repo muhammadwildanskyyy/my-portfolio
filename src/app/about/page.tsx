@@ -111,7 +111,7 @@ export default function About() {
             )}
           </Column>
         )}
-        <Column className={styles.blockAlign} flex={9} maxWidth={40}>
+        <Column className={styles.blockAlign} flex={9} maxWidth="40rem">
           <Column
             id={about.intro.title}
             fillWidth
@@ -228,19 +228,16 @@ export default function About() {
                             key={index}
                             border="neutral-medium"
                             radius="m"
-                            //@ts-ignore
-                            minWidth={image.width}
-                            //@ts-ignore
-                            height={image.height}
+                            overflow="hidden"
+                            width={`${image.width}rem`}
+                            height={`${image.height}rem`}
                           >
                             <Media
                               enlarge
                               radius="m"
-                              //@ts-ignore
-                              sizes={image.width.toString()}
-                              //@ts-ignore
+                              aspectRatio={`${image.width} / ${image.height}`}
+                              sizes={`${image.width * 16}px`}
                               alt={image.alt}
-                              //@ts-ignore
                               src={image.src}
                             />
                           </Flex>
@@ -292,24 +289,21 @@ export default function About() {
                     </Text>
                     {skill.images && skill.images.length > 0 && (
                       <Flex fillWidth paddingTop="m" gap="12" wrap>
-                        {skill.images.map((image, index) => (
+                        {skill.images.map((image: { src: string; alt: string; width: number; height: number }, index: number) => (
                           <Flex
                             key={index}
                             border="neutral-medium"
                             radius="m"
-                            //@ts-ignore
-                            minWidth={image.width}
-                            //@ts-ignore
-                            height={image.height}
+                            overflow="hidden"
+                            width={`${image.width}rem`}
+                            height={`${image.height}rem`}
                           >
                             <Media
                               enlarge
                               radius="m"
-                              //@ts-ignore
-                              sizes={image.width.toString()}
-                              //@ts-ignore
+                              aspectRatio={`${image.width} / ${image.height}`}
+                              sizes={`${image.width * 16}px`}
                               alt={image.alt}
-                              //@ts-ignore
                               src={image.src}
                             />
                           </Flex>
@@ -341,24 +335,21 @@ export default function About() {
                     </Text>
                     {skill.images && skill.images.length > 0 && (
                       <Flex fillWidth paddingTop="m" gap="12" wrap>
-                        {skill.images.map((image, index) => (
+                        {skill.images.map((image: { src: string; alt: string; width: number; height: number }, index: number) => (
                           <Flex
                             key={index}
                             border="neutral-medium"
                             radius="m"
-                            //@ts-ignore
-                            minWidth={image.width}
-                            //@ts-ignore
-                            height={image.height}
+                            overflow="hidden"
+                            width={`${image.width}rem`}
+                            height={`${image.height}rem`}
                           >
                             <Media
                               enlarge
                               radius="m"
-                              //@ts-ignore
-                              sizes={image.width.toString()}
-                              //@ts-ignore
+                              aspectRatio={`${image.width} / ${image.height}`}
+                              sizes={`${image.width * 16}px`}
                               alt={image.alt}
-                              //@ts-ignore
                               src={image.src}
                             />
                           </Flex>

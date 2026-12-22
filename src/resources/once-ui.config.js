@@ -75,7 +75,7 @@ const style = {
 const dataStyle = {
   variant: "gradient", // flat | gradient | outline
   mode: "categorical", // categorical | divergent | sequential
-  height: 24, // default chart height
+  height: 384, // default chart height (24rem on Once UI v3 scale)
   axis: {
     stroke: "var(--neutral-alpha-weak)",
   },

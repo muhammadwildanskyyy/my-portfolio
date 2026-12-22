@@ -54,7 +54,7 @@ export default async function Blog({
 
   return (
     <Row fillWidth>
-      <Row maxWidth={12} m={{ hide: true }} />
+      <Row maxWidth="12rem" m={{ hide: true }} />
       <Row fillWidth horizontal="center">
         <Column as="section" maxWidth="xs" gap="l">
           <Schema
@@ -111,7 +111,7 @@ export default async function Blog({
         </Column>
       </Row>
       <Column
-        maxWidth={12}
+        maxWidth="12rem"
         paddingLeft="40"
         fitHeight
         position="sticky"
