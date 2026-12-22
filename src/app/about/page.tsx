@@ -6,6 +6,7 @@ import {
   Heading,
   Icon,
   IconButton,
+  IconName,
   Media,
   Tag,
   Text,
@@ -133,7 +134,7 @@ export default function About() {
                 marginBottom="m"
                 vertical="center"
               >
-                <Icon paddingLeft="12" name="calendar" onBackground="brand-weak" />
+                <Flex paddingLeft="12"><Icon name="calendar" onBackground="brand-weak" /></Flex>
                 <Flex paddingX="8">Schedule a call</Flex>
                 <IconButton
                   href={about.calendar.link}
@@ -163,7 +164,7 @@ export default function About() {
                                 className="s-flex-hide"
                                 key={item.name}
                                 href={item.link}
-                                prefixIcon={item.icon}
+                                prefixIcon={item.icon as IconName}
                                 label={item.name}
                                 size="s"
                                 weight="default"
@@ -174,7 +175,7 @@ export default function About() {
                                 size="l"
                                 key={`${item.name}-icon`}
                                 href={item.link}
-                                icon={item.icon}
+                                icon={item.icon as IconName}
                                 variant="secondary"
                             />
                         </React.Fragment>

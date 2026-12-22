@@ -2,7 +2,7 @@
 
 import React from "react";
 import clsx from "classnames";
-import { Heading, Flex, RevealFx } from "@once-ui-system/core";
+import { Heading, Flex } from "@once-ui-system/core";
 import styles from "./TechStackArsenal.module.scss";
 
 export function TechStackArsenal() {
@@ -64,23 +64,21 @@ export function TechStackArsenal() {
   );
 
   return (
-    <RevealFx translateY="16" delay={0.6}>
-      <Flex fillWidth direction="column" gap="24" className={styles.techSection}>
-        <Flex fillWidth horizontal="center">
-          <Heading as="h2" variant="display-strong-xs" wrap="balance">
-            Core Tech Stack & Tools
-          </Heading>
-        </Flex>
-        <div className={styles.marqueeContainer}>
-          {/* Background Layer: Grayscale */}
-          {renderTrackContent(false)}
-
-          {/* Foreground Layer: Original Colors (Controlled by CSS mask in the center) */}
-          <div className={styles.marqueeColorLayer}>
-            {renderTrackContent(true)}
-          </div>
-        </div>
+    <Flex fillWidth direction="column" gap="24" className={styles.techSection}>
+      <Flex fillWidth horizontal="center">
+        <Heading as="h2" variant="display-strong-xs" wrap="balance">
+          Core Tech Stack & Tools
+        </Heading>
       </Flex>
-    </RevealFx>
+      <div className={styles.marqueeContainer}>
+        {/* Background Layer: Grayscale */}
+        {renderTrackContent(false)}
+
+        {/* Foreground Layer: Original Colors (Controlled by CSS mask in the center) */}
+        <div className={styles.marqueeColorLayer}>
+          {renderTrackContent(true)}
+        </div>
+      </div>
+    </Flex>
   );
 }

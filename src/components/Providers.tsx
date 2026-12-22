@@ -1,6 +1,7 @@
 "use client";
 
-import { BorderStyle, ChartMode, ChartVariant, DataThemeProvider, IconProvider, NeutralColor, ScalingSize, Schemes, SolidStyle, SolidType, SurfaceStyle, ThemeProvider, ToastProvider, TransitionStyle, LayoutProvider } from "@once-ui-system/core";
+import { BorderStyle, DataThemeProvider, IconProvider, NeutralColor, ScalingSize, Schemes, SolidStyle, SolidType, SurfaceStyle, ThemeProvider, ToastProvider, TransitionStyle, LayoutProvider } from "@once-ui-system/core";
+import type { ChartMode, ChartVariant } from "@once-ui-system/core/data";
 import { style, dataStyle } from "../resources";
 import { iconLibrary } from "../resources/icons";
 
@@ -30,13 +31,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
           line: dataStyle.tick.line
         }}
         >
-        <ToastProvider>
-          <IconProvider icons={iconLibrary}>
-            <LayoutProvider>
+        <LayoutProvider>
+          <ToastProvider>
+            <IconProvider icons={iconLibrary}>
               {children}
-            </LayoutProvider>
-          </IconProvider>
-        </ToastProvider>
+            </IconProvider>
+          </ToastProvider>
+        </LayoutProvider>
       </DataThemeProvider>
     </ThemeProvider>
   );

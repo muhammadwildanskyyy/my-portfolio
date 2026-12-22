@@ -73,13 +73,13 @@ export const ProjectCardCompact: React.FC<ProjectCardCompactProps> = ({
           {(category || (techStack && techStack.length > 0)) && (
             <Flex gap="4" wrap className={styles.tags}>
               {category && (
-                <Tag label={category} variant="neutral" />
+                <Tag label={category} tone="neutral" dot={false} />
               )}
               {techStack?.slice(0, 3).map((tech) => (
-                <Tag key={tech} label={tech} variant="brand" />
+                <Tag key={tech} label={tech} tone="brand" dot={false} />
               ))}
               {techStack && techStack.length > 3 && (
-                <Tag label={`+${techStack.length - 3}`} variant="neutral" />
+                <Tag label={`+${techStack.length - 3}`} tone="neutral" dot={false} />
               )}
             </Flex>
           )}

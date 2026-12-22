@@ -10,7 +10,7 @@ import {
   Text,
   InlineCode,
 } from "@once-ui-system/core";
-import { CodeBlock } from "@once-ui-system/core";
+import { CodeBlock } from "@once-ui-system/core/code";
 import { TextProps } from "@once-ui-system/core";
 import { MediaProps } from "@once-ui-system/core";
 import { Mermaid } from "@/components/Mermaid";

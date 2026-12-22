@@ -1,4 +1,4 @@
-import { Flex, IconButton, SmartLink, Text } from "@once-ui-system/core";
+import { Flex, IconButton, IconName, SmartLink, Text } from "@once-ui-system/core";
 import { person, social } from "@/resources";
 import styles from "./Footer.module.scss";
 
@@ -24,7 +24,7 @@ export const Footer = () => {
       >
         <Text variant="body-default-s" onBackground="neutral-strong">
           <Text onBackground="neutral-weak">© {currentYear} /</Text>
-          <Text paddingX="4">{person.name}</Text>
+          <span style={{ paddingInline: "var(--static-space-4)" }}>{person.name}</span>
         </Text>
         <Flex gap="16">
           {social.map(
@@ -33,7 +33,7 @@ export const Footer = () => {
                 <IconButton
                   key={item.name}
                   href={item.link}
-                  icon={item.icon}
+                  icon={item.icon as IconName}
                   tooltip={item.name}
                   size="s"
                   variant="ghost"

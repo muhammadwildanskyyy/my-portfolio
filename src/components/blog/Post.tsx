@@ -66,7 +66,7 @@ export default function Post({ post, thumbnail, direction }: PostProps) {
                         <Tag
                             className="mt-12"
                             label={post.metadata.tag}
-                            variant="neutral" />
+                            tone="neutral" dot={false} />
                     }
                 </Column>
             </Flex>

@@ -6,9 +6,8 @@ import {
   Text,
   Button,
   Avatar,
-  RevealFx,
   Column,
-  Badge,
+  Tag,
   Row,
   Meta,
   Schema,
@@ -39,29 +38,28 @@ export default function Home() {
         <Column maxWidth="s">
           {/* recent project */}
           {home.featured && (
-            <RevealFx
+            <Flex
               fillWidth
               horizontal="start"
               paddingTop="16"
               paddingBottom="32"
               paddingLeft="12"
             >
-              <Badge
-                background="brand-alpha-weak"
+              <Tag
+                variant="announce"
+                tone="brand"
                 paddingX="12"
                 paddingY="4"
-                onBackground="neutral-strong"
                 textVariant="label-default-s"
                 arrow={false}
                 href={home.featured.href}
               >
                 <Row paddingY="2">{home.featured.title}</Row>
-              </Badge>
-            </RevealFx>
+              </Tag>
+            </Flex>
           )}
           {/* Tagline */}
-          <RevealFx
-            translateY="4"
+          <Flex
             fillWidth
             horizontal="start"
             paddingBottom="16"
@@ -69,11 +67,9 @@ export default function Home() {
             <Heading wrap="balance" variant="display-strong-l">
               {home.headline}
             </Heading>
-          </RevealFx>
+          </Flex>
           {/* introduction */}
-          <RevealFx
-            translateY="8"
-            delay={0.2}
+          <Flex
             fillWidth
             horizontal="start"
             paddingBottom="32"
@@ -85,11 +81,10 @@ export default function Home() {
             >
               {home.subline}
             </Text>
-          </RevealFx>
+          </Flex>
           {/* to about me */}
-          <RevealFx
+          <Flex
             paddingTop="12"
-            delay={0.4}
             horizontal="start"
             paddingLeft="12"
           >
@@ -114,16 +109,16 @@ export default function Home() {
                 {about.title}
               </Flex>
             </Button>
-          </RevealFx>
+          </Flex>
         </Column>
       </Column>
       {/* show project */}
-      <RevealFx translateY="16" delay={0.6}>
+      <Flex fillWidth>
         <Projects range={[1, 2]} />
-      </RevealFx>
-      <RevealFx translateY="16" delay={0.6} >
+      </Flex>
+      <Flex fillWidth>
         <Projects range={[6, 8]} />
-      </RevealFx>
+      </Flex>
 
       {/* tech stack arsenal */}
       <TechStackArsenal />
