@@ -1,0 +1,108 @@
+---
+title: "Clean Architecture in Next.js App Router: Engineering a Sensory-Friendly Assessment App"
+publishedAt: "2026-12-04"
+summary: "How enforcing strict Clean Architecture (Domain, Application, Infrastructure, Presentation) inside Next.js App Router creates testable clinical scoring logic, refresh-safe multi-step wizards with Zustand, and resilient ElevenLabs TTS with offline device fallback."
+tag: "Full-Stack Development"
+images:
+  - "/images/projects/instrumen-asessmen/admin-analytics.png"
+---
+
+## Overview
+
+In many Next.js App Router projects, business logic ends up scattered across React components, Server Actions, and Prisma route handlers. That shortcut works for simple CRUD apps, but it becomes dangerous when your application implements a **clinical early-literacy assessment** where scoring rules must stay exact, auditable, and testable.
+
+While building the [TOPEL-Modified Digital Pre-Reading Assessment for Autistic Children](/work/instrumen-asessmen), we faced two demanding constraints at once:
+1. **Clinical & Architectural Rigor**: 20 pre-reading items across 4 sub-aspects plus 5 therapist behavioral observation rubrics, with deterministic scoring and three-tier intervention classification.
+2. **Autism-Friendly Mobile UX**: Zero flashy animations, zero noisy right/wrong popups, oversized touch targets on Android smartphones, refresh-proof wizard progress, and calm Indonesian voice instructions that still work when classroom Wi-Fi drops.
+
+## Enforcing Clean Architecture in Next.js
+
+Instead of letting `src/app/` become a dumping ground, Next.js App Router acts strictly as the **routing and HTTP controller shell**, delegating everything into four inward-pointing layers:
+
+```mermaid
+flowchart LR
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef app fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef dom fill:#4338ca,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef infra fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    PRES["Presentation<br/>React UI, Zustand Store,<br/>TanStack Query Hooks"]:::ui
+    APP["Application<br/>Use Cases & Zod DTOs"]:::app
+    DOM["Domain (Pure TS)<br/>Entities, Scoring Service,<br/>Repository Interfaces"]:::dom
+    INFRA["Infrastructure<br/>Prisma Repo, HTTP Client,<br/>ElevenLabs TTS"]:::infra
+
+    PRES --> APP
+    APP --> DOM
+    INFRA -.->|Implements| DOM
+```
+
+The **Dependency Rule** is non-negotiable: `src/domain/` has **zero** imports from React, Next.js, Zod, or Prisma.
+
+### Pure Domain Scoring Service
+
+Every TOPEL aspect cap and classification threshold (`Mandiri >= 90%`, `Ringan 70–89%`, `Intervensi < 70%`) lives in one pure TypeScript service:
+
+```typescript
+// src/domain/services/assessment-scoring.service.ts
+export class AssessmentScoringService {
+  public static readonly MAX_HURUF_SCORE = 5;        // Items 1–5
+  public static readonly MAX_KONSEP_CETAK_SCORE = 2; // Items 6–7
+  public static readonly MAX_FONOLOGI_SCORE = 6;     // Items 8–13
+  public static readonly MAX_KOSAKATA_SCORE = 7;     // Items 14–20
+  public static readonly MAX_OBSERVATION_SCORE = 10;
+  public static readonly MAX_TOTAL_SCORE = 30;
+
+  public static evaluateAnswer(
+    question: Question,
+    selectedOptionId: string,
+    responseNote: "mandiri" | "dengan_bantuan" | "tanpa_respons" = "mandiri"
+  ): QuestionAnswer {
+    if (responseNote === "tanpa_respons") {
+      return {
+        questionId: question.id,
+        questionNumber: question.number,
+        aspect: question.aspect,
+        selectedOptionId: "TANPA_RESPONS",
+        correctOptionId: question.correctOptionId,
+        isCorrect: false,
+        score: 0,
+        responseNote,
+      };
+    }
+
+    const isCorrectOption = selectedOptionId === question.correctOptionId;
+    return {
+      questionId: question.id,
+      questionNumber: question.number,
+      aspect: question.aspect,
+      selectedOptionId,
+      correctOptionId: question.correctOptionId,
+      isCorrect: isCorrectOption,
+      score: isCorrectOption ? 1 : 0,
+      responseNote,
+    };
+  }
+}
+```
+
+Because this class is 100% pure, the therapist's live preview screen and the server-side `SubmitAssessmentUseCase` run the **exact same scoring logic**, preventing client-server score drift.
+
+## Separating Client Session State from Server State
+
+A common React mistake is mixing ephemeral form wizard progress with remote API caching. We split them cleanly:
+
+- **Zustand (`persist` middleware to `localStorage`)** owns the 7-screen assessment session (`childIdentity`, answers for items 1–20, behavioral observation ratings). If a young child accidentally pulls down to refresh the mobile browser on question 17, **zero progress is lost**.
+- **TanStack Query v5** owns asynchronous server state (`useQuestionsQuery` for loading the 20 visual items and `useSubmitAssessmentMutation` for saving finalized results to PostgreSQL).
+
+## Calm Voice Guidance with Graceful Degradation
+
+Voice instructions help autistic children engage without reading heavy text, but default TTS voices often speak too quickly—and school internet connections are unreliable.
+
+Our `/api/tts` route streams **ElevenLabs Multilingual v2** audio tuned specifically for calm, steady delivery (`speed: 0.78`, `stability: 0.92`) with 24-hour HTTP caching (`Cache-Control: public, max-age=86400`). Whenever the API key is missing or the network drops, it returns a structured `{ fallback: true }` payload so the client switches seamlessly to the device's built-in Indonesian `window.speechSynthesis` without interrupting the session.
+
+## Key Takeaways
+
+- **Clean Architecture scales gracefully inside Next.js App Router** when `src/app/` stays thin and pure business rules live in `src/domain/`.
+- **Split client wizard state (Zustand persisted) from server state (TanStack Query)** to protect real-world mobile users from accidental refreshes.
+- **Design for sensory accessibility from day one**: silent scoring, calm palettes, and explicit therapist navigation prevent visual overload and yield more accurate educational data.
+- **Always build a graceful fallback for external AI/TTS APIs** in classroom or field environments.

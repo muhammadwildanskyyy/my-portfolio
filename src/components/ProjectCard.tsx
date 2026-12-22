@@ -39,14 +39,17 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   return (
     <Column fillWidth className={styles.card}>
         {images.length > 0 && (
-          <SmartLink unstyled className={styles.imageWrapper} href={href}>
+          <SmartLink fillWidth unstyled className={styles.imageWrapper} href={href}>
             <Media
+              fillWidth
               sizes="(max-width: 960px) 100vw, 960px"
               border="neutral-alpha-weak"
               radius="l"
               src={images[0]}
               alt={title}
               aspectRatio="16 / 9"
+              objectFit="cover"
+              background="surface"
               className={styles.image}
             />
             <div className={styles.overlay}>

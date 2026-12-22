@@ -1,0 +1,141 @@
+---
+title: "Raja Score: Martial Arts Tournament & Bracket Management System"
+publishedAt: "2026-11-30"
+summary: "A dark, esports-inspired tournament management and automated single-elimination bracket platform tailored for martial arts competitions. Supports Prestasi and Pemasalan pool-splitting formats, bit-reversal BYE seeding, draft-to-locked bracket workflows, live score progression, winners podiums, and printable PDF bracket sheets."
+images:
+  - "/images/projects/tournament-bracket-system/dashboard-analytics.png"
+  - "/images/projects/tournament-bracket-system/bracket-canvas.png"
+  - "/images/projects/tournament-bracket-system/tournament-overview.png"
+  - "/images/projects/tournament-bracket-system/match-scoring.png"
+  - "/images/projects/tournament-bracket-system/tournament-list.png"
+team:
+  - name: "Muhammad Wildan Yulio Ardana"
+    role: "Full-Stack Engineer"
+    avatar: "/images/avatar.jpg"
+    linkedIn: "https://www.linkedin.com/in/muhammadwildanyulioardana"
+techStack:
+  - "Next.js"
+  - "TypeScript"
+  - "Prisma"
+  - "PostgreSQL"
+  - "TanStack Query"
+  - "NextAuth"
+  - "Tailwind CSS"
+  - "shadcn/ui"
+  - "Motion"
+  - "Vitest"
+category: "Sports Tech / Web App"
+---
+
+## Overview
+
+*(Private tournament operations platform — source repository and production deployment are private)*
+
+Organizing regional and national martial arts competitions (*Pencak Silat* and combat sports) involves juggling hundreds of athletes segmented by age group (*Usia Dini*, *Pra-Remaja*, *Remaja*, *Dewasa*), gender, and weight class—often across multiple arenas (*gelanggang*) simultaneously. Manual spreadsheet draws are slow, error-prone, and notoriously bad at balancing BYE slots fairly.
+
+**Raja Score** solves this with a purpose-built, dark esports-style tournament dashboard built on **Next.js App Router**, **Prisma 7 + PostgreSQL**, and a clean layered server architecture (`domain`, `service`, `controller`, `validation`). Organizers can import or register contingents, automatically generate balanced single-elimination brackets in **Prestasi** or **Pemasalan** mode, redraw drafts until finalized, lock brackets for live scoring, and export clean competition PDFs.
+
+## Layered Server Architecture & Match Tree Engine
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef ctrl fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef domain fill:#4338ca,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef db fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    UI["Dark Esports Dashboard<br/>Bracket Canvas, Winners Podium & PDF Print"]:::ui
+    API["Next.js Route Handlers & Controllers<br/>Zod Validation + NextAuth v5"]:::ctrl
+    SVC["Application Services<br/>Tournament, Participant, Bracket, Match & Report"]:::ctrl
+
+    subgraph ENGINE["Pure Domain Engine"]
+        POOL["Pool Splitter<br/>Prestasi vs Pemasalan (Max 4/Pool)"]:::domain
+        SEED["Bit-Reversal BYE Seeder<br/>Power-of-Two Match Tree"]:::domain
+        ADV["Auto-Advance Tree Pointer<br/>nextMatchId + BLUE / RED Corner"]:::domain
+    end
+
+    PG[("PostgreSQL + Prisma 7<br/>Atomic Bracket Upserts & BYTEA Logos")]:::db
+
+    UI <-->|TanStack Query| API
+    API --> SVC
+    SVC --> POOL
+    POOL --> SEED
+    SEED --> ADV
+    SVC <--> PG
+```
+
+## Key Features
+
+- **Dual Competition Formats (`PRESTASI` & `PEMASALAN`)**: Supports full single-elimination brackets for championship (`PRESTASI`) divisions as well as automatic balanced pool splitting (`Bracket A`, `Bracket B`, …, up to 4 athletes per pool) for mass-participation (`PEMASALAN`) divisions.
+- **Fair Bit-Reversal BYE Seeding**: Builds power-of-two match trees using bit-reversal permutation so BYE slots are distributed symmetrically across the bracket instead of clustering in one half, immediately advancing BYE winners into Round 2.
+- **Draft, Redraw & Immutable Lock Workflow**: Brackets begin in draft mode (`isLocked: false`), allowing organizers to re-shuffle draws freely. Once locked (`lockedAt`), the draw is frozen to protect tournament integrity while live matches proceed.
+- **Self-Linking Match Tree & Auto-Advancement**: Every `Match` record stores a relational `nextMatchId` and `nextMatchCorner` (`BLUE` or `RED`) pointer along with win methods (`ANGKA`, `TEKNIK`, `MUTLAK`, `DISKUALIFIKASI`, `BYE`), automatically promoting winners through quarterfinals, semifinals, and finals.
+- **Interactive Bracket Canvas & Winners Podium**: Features a high-density dark UI inspired by competitive esports broadcasts—layered navy surfaces, semantic gold/silver/bronze podium accents, interactive bracket filtering, smooth `motion` animations, and multi-arena (*gelanggang*) tracking.
+- **Printable PDF Export & Binary Logo Storage**: Generates competition-ready PDF bracket sheets using `pdf-lib` / `jsPDF` + `html2canvas`, complete with custom tournament emblems stored directly as WebP `BYTEA` blobs in PostgreSQL.
+
+## Technical Deep Dive: Bit-Reversal BYE Distribution & Match Tree Generation
+
+When a weight class has an odd number of competitors (for example, 5 or 11 athletes), naive sequential seeding clusters all BYE matches at the bottom of Round 1, giving one side of the bracket an unfair rest advantage. Raja Score solves this inside a pure domain generator using bit-reversal ordering and deterministic tree linking before persisting atomically via Prisma.
+
+```typescript
+// src/server/domain/bracket.ts
+/** Bit-reversal permutation so BYEs are spread across the bracket instead of clustered. */
+const spreadOrder = (count: number): number[] => {
+  const bits = Math.log2(count);
+  return Array.from({ length: count }, (_, i) => {
+    let r = 0;
+    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+    return r;
+  });
+};
+
+export function generateMatches(participantIds: string[]): MatchPlan[] {
+  const total = roundsFor(participantIds.length);
+  if (total === 0) return [];
+
+  const seeds = shuffle(participantIds);
+  const size = 2 ** total;
+  const firstRoundCount = size / 2;
+
+  // Build rounds and link every match to its parent match & target corner (BLUE/RED)
+  const rounds = createEmptyRounds(total, size);
+  for (let r = 0; r < total - 1; r++) {
+    rounds[r].forEach((m, i) => {
+      m.nextMatchId = rounds[r + 1][Math.floor(i / 2)].id;
+      m.nextMatchCorner = i % 2 === 0 ? "BLUE" : "RED";
+    });
+  }
+
+  // Fill every Blue corner first, then distribute Red corners using bit-reversal order
+  const first = rounds[0];
+  seeds.slice(0, firstRoundCount).forEach((id, i) => (first[i].blueCornerId = id));
+  const redOrder = spreadOrder(firstRoundCount);
+  seeds.slice(firstRoundCount).forEach((id, i) => (first[redOrder[i]].redCornerId = id));
+
+  // Auto-advance BYE matches immediately into Round 2
+  for (const m of first) {
+    if (m.blueCornerId && m.redCornerId) {
+      m.status = "READY";
+    } else {
+      m.status = "BYE";
+      m.winnerId = m.blueCornerId;
+      m.winMethod = "BYE";
+      const next = rounds[1]?.find((n) => n.id === m.nextMatchId);
+      if (next) {
+        if (m.nextMatchCorner === "BLUE") next.blueCornerId = m.winnerId;
+        else next.redCornerId = m.winnerId;
+      }
+    }
+  }
+  return rounds.flat();
+}
+```
+
+### Why This Matters
+Keeping bracket math completely pure (`BracketPlan` and `MatchPlan` value structures) means edge cases—such as 1-participant divisions, 7-participant Pemasalan pools splitting cleanly into `[4, 3]`, or redrawing unlocked categories without touching locked pools—are verified rapidly in **Vitest** before hitting PostgreSQL.
+
+## Engineering Challenges & Learnings
+
+- **Atomic Bracket Re-Generation Without Corrupting Locked Pools**: When new participants register mid-preparation, regenerating a tournament must update unlocked categories, prune stale pools, and leave locked brackets untouched. Wrapping `applyPlans` in atomic Prisma transactions guaranteed consistent match trees under concurrent edits.
+- **Dense Information Hierarchy**: Rendering deep 16- or 32-athlete knockout trees cleanly on desktop while keeping live match status scannable required a deliberate flat, low-glare dark design system where accent colors strictly carry semantic meaning (gold/silver/bronze winners and active CTAs).
+- **Automated Verification & Observability**: Combining `pino` structured server logging with Vitest end-to-end bracket scenarios ensured match progression, winner advancement, and reporting calculations remained reliable before deployment.

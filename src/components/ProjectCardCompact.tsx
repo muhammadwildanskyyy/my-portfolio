@@ -41,12 +41,15 @@ export const ProjectCardCompact: React.FC<ProjectCardCompactProps> = ({
         {images.length > 0 && (
           <div className={styles.imageWrapper}>
             <Media
+              fillWidth
               sizes="(max-width: 768px) 100vw, 480px"
               border="neutral-alpha-weak"
               radius="l"
               src={images[0]}
               alt={title}
               aspectRatio="16 / 9"
+              objectFit="cover"
+              background="surface"
               className={styles.image}
             />
             <div className={styles.overlay}>

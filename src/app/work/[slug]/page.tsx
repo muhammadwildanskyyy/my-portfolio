@@ -108,8 +108,19 @@ export default async function Project({
       {post.metadata.images.length > 0 && (
         <Carousel
           sizes="(max-width: 960px) 100vw, 960px"
+          aspectRatio="16 / 9"
           items={post.metadata.images.map((image) => ({
-            slide: image,
+            slide: (
+              <Media
+                fillWidth
+                src={image}
+                alt={post.metadata.title}
+                sizes="(max-width: 960px) 100vw, 960px"
+                aspectRatio="16 / 9"
+                objectFit="contain"
+                background="surface"
+              />
+            ),
             alt: post.metadata.title,
           }))}
         />

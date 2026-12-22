@@ -1,0 +1,124 @@
+---
+title: "Runline: Native macOS Notch HUD & Developer Runtime Companion"
+publishedAt: "2026-12-06"
+summary: "A lightweight native macOS Notch HUD, Menu Bar companion, and CLI built with a panic-free Rust workspace core (UniFFI) and SwiftUI frontend. Monitors local Docker containers, listening ports, tunnels, databases, local LLMs, Git repositories, GitHub Actions, and Vercel deployments from a single glanceable interface."
+images:
+  - "/images/projects/runline/cover-showcase.png"
+  - "/images/projects/runline/git-and-ci.png"
+  - "/images/projects/runline/docker.png"
+  - "/images/projects/runline/ports-and-db.png"
+  - "/images/projects/runline/llm.png"
+team:
+  - name: "Muhammad Wildan Yulio Ardana"
+    role: "Systems & macOS Engineer"
+    avatar: "/images/avatar.jpg"
+    linkedIn: "https://www.linkedin.com/in/muhammadwildanyulioardana"
+link: "https://github.com/muhammadwildanskyyy/runline"
+github: "https://github.com/muhammadwildanskyyy/runline"
+techStack:
+  - "Rust"
+  - "SwiftUI"
+  - "UniFFI"
+  - "Tokio"
+  - "Docker"
+  - "macOS"
+  - "CLI"
+  - "Homebrew"
+category: "Developer Tools / macOS"
+---
+
+## Overview
+
+**GitHub Repository:** [https://github.com/muhammadwildanskyyy/runline](https://github.com/muhammadwildanskyyy/runline)
+
+**Install via Homebrew Cask (macOS Apple Silicon):**
+```bash
+brew install --cask muhammadwildanskyyy/runline/runline
+```
+
+Modern local development scatters critical operational context across half a dozen places: Docker Desktop for containers, `lsof` for stuck ports, browser tabs for GitHub Actions and Vercel builds, Activity Monitor for memory pressure, and terminal windows for Ollama or LM Studio. **Runline** *(Runtime + Pipeline)* unifies all of them inside a native **macOS Notch HUD & Menu Bar app** paired with a companion **`runline` CLI**.
+
+Under the hood, Runline pairs a native **SwiftUI** presentation shell with a **5-crate Rust hexagonal workspace** (`domain`, `adapters`, `service`, `ffi`, `cli`) bridged via **Mozilla UniFFI**. The entire release ships as a self-contained Apple Silicon app bundle—requiring zero external runtime dependencies on the user's Mac.
+
+## Hexagonal Multi-Crate Architecture
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef ffi fill:#7c3aed,stroke:#a78bfa,stroke-width:2px,color:#f8fafc;
+    classDef core fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef adapter fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    SWIFT["macos-app (SwiftUI)<br/>Notch HUD & Menu Bar UI"]:::ui
+    CLI["crates/cli (clap)<br/>runline CLI & Zsh Timer Hooks"]:::ui
+
+    FFI["crates/ffi (UniFFI)<br/>Swift Bindings & Tokio Bridge"]:::ffi
+    IPC["Unix Domain Socket IPC"]:::ffi
+
+    SERVICE["crates/service<br/>RunlineService, RwLock State & Broadcast Channels"]:::core
+    DOMAIN["crates/domain<br/>Entities, Port Traits & Pure Business Rules"]:::core
+
+    A_DOCKER["Docker / Colima / OrbStack<br/>bollard"]:::adapter
+    A_GIT["Git & CI/CD<br/>libgit2, GitHub Actions, Vercel"]:::adapter
+    A_OS["macOS Telemetry, Ports & DB<br/>Wire Probes, Keychain, LaunchAgent"]:::adapter
+    A_LLM["Local LLM Adapter<br/>Ollama & LM Studio"]:::adapter
+
+    SWIFT <-->|UniFFI FFI| FFI
+    CLI <-->|IPC| IPC
+    FFI --> SERVICE
+    IPC --> SERVICE
+    SERVICE --> DOMAIN
+    SERVICE --> A_DOCKER
+    SERVICE --> A_GIT
+    SERVICE --> A_OS
+    SERVICE --> A_LLM
+```
+
+## Key Features
+
+- **Live Docker & Compose Control**: Streams real-time container stats, health status, Compose stack grouping, container logs, and one-click start/stop/restart/shell actions via `bollard`, with automatic detection for Docker Desktop, Colima, and OrbStack—plus idle-container battery alerts.
+- **Git & CI/CD Pipeline Radar**: Scans local Git repositories via vendored `libgit2` for dirty files and unpushed commits alongside live **GitHub Actions** workflow runs and **Vercel** deployment status.
+- **Ports, Tunnels & Wire-Level Database Probes**: Discovers active listening ports and local tunnels, lets you kill stuck processes safely, and runs lightweight TCP wire-level health checks against local databases without spawning heavy client CLIs.
+- **System Telemetry & Local LLM Controls**: Displays macOS memory pressure, thermal/power state, Caffeinate toggles (automatic during long builds), and active model management for **Ollama** and **LM Studio**.
+- **Native macOS Integration**: Stores GitHub/Vercel tokens securely inside **Apple Keychain** (`keyring`), supports LaunchAgent auto-start, clipboard decoding utilities, global hotkeys, and `zsh` build-timer hooks communicated over a Unix domain socket.
+
+## Technical Deep Dive: Panic-Free Hexagonal Core & Broadcast Snapshots
+
+A menu bar utility that runs all day alongside an engineer's workflow must never crash or block the UI thread. Runline enforces workspace-wide Clippy lints (`unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`) and decouples every external integration behind `async` trait ports injected into `RunlineService`, which pushes immutable `AppSnapshot` updates to SwiftUI over Tokio broadcast channels.
+
+```rust
+// crates/service/src/lib.rs
+pub struct ServicePorts {
+    pub config: Arc<dyn ConfigPort>,
+    pub docker: Arc<dyn DockerPort>,
+    pub ports: Arc<dyn PortScannerPort>,
+    pub databases: Arc<dyn DbProbePort>,
+    pub llm: Arc<dyn LlmPort>,
+    pub cicd: Arc<dyn CiProviderPort>,
+    pub git: Arc<dyn GitScannerPort>,
+    pub decoder: Arc<dyn ClipboardDecoderPort>,
+    pub telemetry: Arc<dyn SystemTelemetryPort>,
+    pub terminal: Arc<dyn TerminalLauncher>,
+    pub secrets: Arc<dyn SecretStorePort>,
+    pub launch_agent: Arc<dyn LaunchAgentPort>,
+}
+
+pub struct RunlineService {
+    ports: ServicePorts,
+    state: RwLock<AppState>,
+    config_write_lock: Mutex<()>,
+    tx: broadcast::Sender<AppSnapshot>,
+    alert_tx: broadcast::Sender<AlertEvent>,
+    expand_notify: Notify,
+    cancel_token: CancellationToken,
+}
+```
+
+### Why This Matters
+By isolating SwiftUI purely as a reactive view over `AppSnapshot` records generated by UniFFI, all concurrency, polling cadence, secret redaction, and Docker daemon event streams live in strongly typed, unit-testable Rust. Swapping mock adapters for tests or exposing identical operations through the `runline` CLI requires zero duplication of core logic.
+
+## Engineering Challenges & Learnings
+
+- **Bridging Async Rust & SwiftUI via UniFFI**: Coordinating Tokio background tasks, `CancellationToken` lifecycle cleanup, and FFI-safe enums/structs across the Rust–Swift boundary required careful type mapping in `crates/ffi` so Swift receives clean, deterministic state updates without data races.
+- **Zero-Panic Discipline in Production Rust**: Banning `.unwrap()`, `.expect()`, and `panic!` across all five crates forced explicit error propagation (`thiserror` + `DomainResult`) everywhere—even in OS telemetry parsers and Docker socket reconnect loops.
+- **Self-Contained macOS Distribution**: Automating static library compilation (`librunline_core.a`), UniFFI Swift binding generation, icon rendering, ad-hoc signing, and Homebrew Cask packaging in `Makefile` and `scripts/package-release.sh` turned a complex polyglot build into a single-command release pipeline.

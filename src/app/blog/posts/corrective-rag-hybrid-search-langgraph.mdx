@@ -1,0 +1,93 @@
+---
+title: "Corrective RAG in Production: Hybrid PGVector Search, FlashRank Reranking, and Fixing Async Race Conditions"
+publishedAt: "2026-06-15"
+summary: "Moving beyond basic 'chat with your PDF' demos. Learn how AI Librarian combines PGVector semantic search with PostgreSQL full-text search (RRF), swaps slow LLM grading for FlashRank cross-encoder reranking, adds Tavily web fallback in LangGraph, and fixes a subtle async concurrency bug."
+tag: "AI Engineering"
+images:
+  - "/images/projects/my-library/desk-chat-citations.png"
+---
+
+## Overview
+
+A naive RAG prototype takes an afternoon to build: split a PDF into chunks, embed them into a vector database, fetch the top 5 neighbors, and paste them into an LLM prompt.
+
+The moment you scale that prototype into a multi-library knowledge platform like [AI Librarian (`my-library`)](/work/my-library), four cracks appear almost immediately:
+1. **Pure vector search misses exact terms** (error codes, library names, acronyms like `RRF` or `HNSW`).
+2. **Per-document LLM relevance grading kills latency**, adding 3–5 seconds before the first streamed token even starts.
+3. **Missing local coverage triggers hallucinations** instead of gracefully searching the web.
+4. **Shared retriever state causes silent race conditions** when multiple users stream answers across different libraries concurrently.
+
+Here is how we engineered a production **Corrective RAG** pipeline with **LangGraph**, **PostgreSQL + `pgvector`**, **FlashRank**, and **FastAPI** to solve all four.
+
+## The Corrective RAG StateGraph
+
+```mermaid
+flowchart TD
+    classDef node fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef decision fill:#4338ca,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef fallback fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+    classDef out fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+
+    Q["User Query + Chat History"]:::node
+    REFORM["1. History-Aware Query Reformulation"]:::node
+    HYBRID["2. Hybrid EnsembleRetriever<br/>PGVector Semantic + PG Full-Text (RRF)"]:::node
+    RERANK["3. FlashRank Cross-Encoder Rerank"]:::node
+    DECIDE{"Relevant Local<br/>Docs Found?"}:::decision
+    WEB["4a. Tavily Web Search Fallback"]:::fallback
+    GEN["4b. LCEL Streaming Generation<br/>+ Structured Page Citations"]:::out
+
+    Q --> REFORM --> HYBRID --> RERANK --> DECIDE
+    DECIDE -->|Yes| GEN
+    DECIDE -->|No| WEB --> GEN
+```
+
+### 1. Hybrid Retrieval Inside One PostgreSQL Engine
+
+Rather than running Elasticsearch alongside a separate vector store, PostgreSQL 17 with `pgvector` handles **both** retrieval modes atomically inside `langchain_pg_embedding`:
+- **Dense Semantic Search** via `pgvector` cosine distance.
+- **Exact Keyword Search** via a GIN index on `to_tsvector('english', document)`.
+- **Hierarchical Scoping** via a GIN `jsonb_path_ops` index filtering `user_id`, `library_id`, `shelf_id`, or `book_id` inside `cmetadata`.
+
+Merging both ranked lists with **Reciprocal Rank Fusion (RRF)** inside an `EnsembleRetriever` captures both paraphrased conceptual queries and exact technical identifiers.
+
+### 2. Replacing LLM Grading with FlashRank Cross-Encoder Reranking
+
+Classic Corrective RAG papers call an LLM on every retrieved chunk to grade relevance (`yes` / `no`). With 8–10 candidate chunks, those sequential or fanned-out LLM calls burn tokens and stall time-to-first-token (TTFT).
+
+Replacing per-chunk LLM grading with **FlashRank**—a lightweight local cross-encoder reranker—scores query–passage pairs locally in milliseconds, filtering out noisy chunks before the generation LLM is ever called. If zero chunks pass the relevance bar, the LangGraph conditional edge routes execution to **Tavily Web Search** and badges the UI message with `from_web: true`.
+
+### 3. The Async Race Condition Bug (And How We Fixed It)
+
+In FastAPI, compiling a `LangGraph` `StateGraph` on every HTTP request wastes CPU, so you naturally initialize **one shared `CorrectiveRAGPipeline` instance** at startup.
+
+The subtle trap: each user's request needs a **differently scoped retriever** (User A is querying *Library 1 / Shelf A*, while User B is simultaneously streaming from *Library 2 / Book C*). If you attach `self._retriever = build_retriever(user_id, library_id)` onto the shared pipeline instance before calling `await self._graph.ainvoke(...)`, User B can overwrite `self._retriever` mid-await—causing User A to silently retrieve chunks from the wrong library!
+
+The fix is keeping the pipeline instance **100% stateless** and injecting the scoped retriever into each invocation's `RAGState`:
+
+```python
+# backend/app/infrastructure/ai/rag_pipeline.py
+class CorrectiveRAGPipeline:
+    async def _retrieve_node(self, state: RAGState) -> dict:
+        # CRITICAL: retriever must live in per-invocation state to prevent
+        # race conditions when concurrent requests share one pipeline instance.
+        retriever = state.get("_retriever")
+        if retriever is None:
+            raise RuntimeError("[RAG] _retriever not set in state")
+
+        lc_history = self._to_langchain_messages(state.get("chat_history", []))
+        raw_docs: list[Document] = await retriever.ainvoke(
+            {"input": state["question"], "chat_history": lc_history}
+        )
+        ...
+```
+
+## Streaming UX & Clickable Citations
+
+Once retrieval finishes, the generation chain streams tokens over Server-Sent Events (SSE) while emitting structured `references` metadata (`book_id`, `book_title`, `chunk_index`, `page`) at stream completion. Clicking any `[1]` or `[2]` badge in the chat opens the side-by-side **Book Reader Panel** and scrolls straight to the highlighted source chunk—turning AI answers from black-box text into verifiable research notes.
+
+## Key Takeaways
+
+- **Hybrid search (PGVector + PostgreSQL FTS via RRF)** beats vector-only RAG on technical documents without adding a second search cluster.
+- **Cross-encoder reranking (FlashRank)** delivers higher precision at a fraction of the latency and cost of LLM chunk grading.
+- **Never mutate `self` inside shared async LangGraph pipelines**—pass request-scoped retrievers and dependencies through graph state.
+- **Attach structured chunk citations** so users can verify every claim against the source text with one click.

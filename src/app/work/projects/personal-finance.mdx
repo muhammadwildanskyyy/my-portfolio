@@ -1,0 +1,135 @@
+---
+title: "Veltro: Personal Finance AI & Automated Multi-Asset Portfolio"
+publishedAt: "2026-12-21"
+summary: "An automated personal finance and real-time multi-asset investment platform engineered with Clean Architecture and Zero-Trust LLM security. Combines deterministic bank/brokerage email parsing, double-entry decimal accounting, live IDX/Crypto/Gold valuation, serverless Discord interactions, and a read-only AI financial analyst."
+images:
+  - "/images/projects/personal-finance/landing.png"
+  - "/images/projects/personal-finance/overview-dashboard.png"
+  - "/images/projects/personal-finance/portfolio-live.png"
+  - "/images/projects/personal-finance/transactions-ledger.png"
+  - "/images/projects/personal-finance/accounts-whitelist.png"
+team:
+  - name: "Muhammad Wildan Yulio Ardana"
+    role: "Full-Stack Engineer & Security Architect"
+    avatar: "/images/avatar.jpg"
+    linkedIn: "https://www.linkedin.com/in/muhammadwildanyulioardana"
+link: "https://personal-finance-beige-three.vercel.app/"
+techStack:
+  - "Next.js"
+  - "TypeScript"
+  - "Neon PostgreSQL"
+  - "Prisma"
+  - "Vercel AI SDK"
+  - "Groq"
+  - "Gemini"
+  - "Discord API"
+  - "TanStack Query"
+  - "Cloudflare Workers"
+category: "FinTech / AI"
+---
+
+## Overview
+
+**Live App:** [https://personal-finance-beige-three.vercel.app/](https://personal-finance-beige-three.vercel.app/) *(Source repository is private)*
+
+Tracking personal cash flow across multiple Indonesian bank accounts, e-wallets, equity brokerages, crypto exchanges, and digital gold usually breaks down because of manual data entry fatigue. **Personal Finance AI** eliminates repetitive manual bookkeeping through **zero-click email mutation ingestion** while combining a precision double-entry ledger with a live multi-asset investment portfolio and a **Zero-Trust AI financial agent**.
+
+Designed with strict **Clean Architecture** (`core`, `infrastructure`, `presentation`, `app`), the system runs fully serverless on Next.js App Router, Neon Serverless PostgreSQL, and Cloudflare/Vercel edge deployments—delivering real-time net worth tracking, automated Discord reporting, and private AI-assisted financial queries without exposing sensitive raw banking data to external LLM providers.
+
+## High-Level Architecture & Security Flow
+
+```mermaid
+flowchart TD
+    classDef client fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef ingest fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef core fill:#1d4ed8,stroke:#60a5fa,stroke-width:2px,color:#f8fafc;
+    classDef security fill:#b91c1c,stroke:#f87171,stroke-width:2px,color:#f8fafc;
+    classDef external fill:#6d28d9,stroke:#a78bfa,stroke-width:2px,color:#f8fafc;
+
+    WEB["Web Dashboard & PWA<br/>Next.js + TanStack Query"]:::client
+    DISCORD["Discord Slash Commands<br/>Ed25519 Verified"]:::client
+    GMAIL["Gmail / Email Notifications<br/>Bank Jago, BRI, Stockbit"]:::ingest
+
+    PARSER["Deterministic Email & PDF Parser<br/>Regex + HTML + unpdf"]:::ingest
+    MARKET["Market Price Aggregator<br/>Yahoo Finance & Indodax API"]:::external
+
+    USECASES["Clean Architecture Use Cases<br/>Double-Entry Ledger & PnL Engine"]:::core
+    ADMIN_DB[("Neon PostgreSQL<br/>ADMIN Role: Read/Write")]:::core
+
+    AGENT["AI Financial Agent<br/>Groq / Gemini Vision / Ollama"]:::external
+    GUARD["Zero-Trust SQL Guard<br/>& PII Sanitizer"]:::security
+    RO_DB[("Neon PostgreSQL<br/>AGENT_READONLY Safe Views")]:::security
+
+    GMAIL -->|Webhook / Gmail Sync| PARSER
+    PARSER --> USECASES
+    WEB --> USECASES
+    DISCORD -->|HTTP Interactions| USECASES
+    MARKET -->|Cached Live Ticks| USECASES
+    USECASES --> ADMIN_DB
+
+    WEB -->|AI Chat & Receipt OCR| AGENT
+    DISCORD -->|AI Query & Receipt Photo| AGENT
+    AGENT --> GUARD
+    GUARD -->|SELECT Only| RO_DB
+    USECASES -->|Webhooks & Daily Recap| DISCORD
+```
+
+## Key Features
+
+- **Zero-Click Bank & Brokerage Ingestion**: Automatically ingests transaction notifications from Bank Jago, BRI (BRImo), and Stockbit (including HTML cash withdrawals and PDF trade confirmations via `unpdf`) using fast, deterministic regex and HTML parsers—zero LLM cost and sub-5ms parsing latency.
+- **Double-Entry Accounting & Anti Double-Counting**: Enforces four strict transaction classifications (`INCOME`, `EXPENSE`, `TRANSFER`, `INVESTMENT_TRADE`). Whitelisted personal account matching automatically reclassifies inter-account top-ups (such as BRI to RDN Stockbit) as `TRANSFER` so net worth is never double-counted.
+- **Arbitrary-Precision Financial Math**: Eliminates floating-point rounding drift by storing IDR and equity values in `NUMERIC(19, 4)`, crypto holdings in `NUMERIC(24, 8)`, and performing domain calculations with `decimal.js`.
+- **Real-Time Multi-Asset Portfolio Valuation**: Separates persistent holdings ledgers (units and weighted average buy price) from live price feeds—combining Yahoo Finance for IDX stocks (`.JK`) with Indodax public endpoints for crypto (`BTC/IDR`) and gold (`XAUT/IDR`, `PAXG/IDR`).
+- **Zero-Trust AI Financial Agent & Receipt OCR**: Uses the Vercel AI SDK with multi-provider routing (Groq cloud models, Gemini Vision for receipt photo extraction, and optional local Ollama). Raw PII is stripped via a sanitizer middleware, and AI-generated SQL is locked strictly to curated read-only PostgreSQL views.
+- **Serverless Discord & Web Push Integration**: Supports cryptographic `Ed25519`-verified Discord HTTP slash commands for quick cash logging, automated daily 16:30 WIB portfolio recaps, budget threshold alerts, and browser Web Push notifications.
+
+## Technical Deep Dive: Zero-Trust Read-Only SQL Guard
+
+Allowing an LLM to answer ad-hoc financial questions via Text-to-SQL carries severe prompt-injection and data-exfiltration risks. To isolate the database at both the application and PostgreSQL layers, every agent query must pass through an AST/token-level validator before executing under a dedicated `AGENT_READONLY` database role that can only read anonymized views (`v_agent_safe_*`).
+
+```typescript
+// src/infrastructure/llm/sql-guard.ts
+const ALLOWED_RELATIONS = new Set([
+  "v_agent_safe_transactions",
+  "v_agent_safe_accounts",
+  "v_agent_safe_holdings",
+  "v_agent_safe_categories",
+  "market_prices_cache",
+]);
+
+const FORBIDDEN_RAW_TABLES = new Set([
+  "accounts",
+  "transactions",
+  "categories",
+  "portfolio_holdings",
+  "investment_trades",
+  "users",
+]);
+
+export function validateSafeReadOnlySql(rawSql: string): string {
+  if (rawSql.includes('"')) {
+    throw new UnsafeQueryError('Double-quoted identifiers (") are forbidden in AI Agent queries.');
+  }
+  if (rawSql.includes("\\")) {
+    throw new UnsafeQueryError("Backslash escape characters (\\) are forbidden.");
+  }
+  if (/(?:^|[^a-zA-Z0-9_])[eE]\s*'/.test(rawSql) || /\b[uU]&\s*'/.test(rawSql)) {
+    throw new UnsafeQueryError("PostgreSQL escaped string literals (E'...' / U&'...') are forbidden.");
+  }
+  if (/\$[a-zA-Z0-9_]*\$/.test(rawSql)) {
+    throw new UnsafeQueryError("Dollar-quoted string literals ($...$) are forbidden.");
+  }
+  // Enforces single SELECT statement, explicit JOINs (no comma-joins),
+  // tenant-isolated safe views only, and rejects all DDL/DML keywords.
+  ...
+}
+```
+
+### Why This Matters
+Instead of trusting prompt instructions alone ("please only run SELECT queries"), defense-in-depth combines three hard boundaries: (1) lexical and structural SQL validation rejecting comma-joins, escape tricks, and raw tables, (2) tenant-scoped PostgreSQL Safe Views that strip account numbers and personal identifiers, and (3) a least-privilege `AGENT_READONLY` connection string separated from the `ADMIN` write pool.
+
+## Engineering Challenges & Learnings
+
+- **Handling Brittle Financial Email Templates**: Bank and brokerage notification emails frequently change table layouts (for instance, Stockbit HTML cash withdrawal emails splitting labels and colons across separate `<td>` cells). Building a comprehensive unit test suite (`email-parsers.test.ts`) for every bank format made parser updates deterministic and regression-safe.
+- **Multi-Tenant & Ledger Integrity**: Backfilling realized PnL across historical buy/sell trades required strict chronological replay using exact decimal arithmetic and database constraints to guarantee idempotent email ingestion with zero duplicate entries.
+- **Serverless Discord Without a Persistent Bot Process**: Implementing Discord's HTTP Interactions protocol with raw body `Ed25519` signature verification and strict `ALLOWED_USER_ID` checks enabled interactive slash commands and receipt uploads directly on serverless routes with zero VPS upkeep.

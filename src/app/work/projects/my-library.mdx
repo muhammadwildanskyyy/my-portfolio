@@ -1,0 +1,138 @@
+---
+title: "AI Librarian: Hierarchical Corrective RAG Knowledge Platform"
+publishedAt: "2026-06-12"
+summary: "A full-stack AI knowledge and document research platform that organizes PDFs into hierarchical libraries and shelves. Powered by a LangGraph Corrective RAG pipeline combining PGVector semantic search, PostgreSQL full-text search (RRF), FlashRank cross-encoder reranking, Tavily web search fallback, and real-time SSE token streaming."
+images:
+  - "/images/projects/my-library/grand-library-lobby.png"
+  - "/images/projects/my-library/desk-chat-citations.png"
+  - "/images/projects/my-library/library-shelves.png"
+  - "/images/projects/my-library/desk-scope-chat.png"
+  - "/images/projects/my-library/book-text-reader.png"
+team:
+  - name: "Muhammad Wildan Yulio Ardana"
+    role: "Full-Stack & AI Engineer"
+    avatar: "/images/avatar.jpg"
+    linkedIn: "https://www.linkedin.com/in/muhammadwildanyulioardana"
+link: "https://github.com/muhammadwildanskyyy/my-library"
+github: "https://github.com/muhammadwildanskyyy/my-library"
+techStack:
+  - "Next.js"
+  - "FastAPI"
+  - "LangGraph"
+  - "LangChain"
+  - "PostgreSQL"
+  - "pgvector"
+  - "FlashRank"
+  - "Tavily"
+  - "SQLAlchemy"
+  - "Docker"
+category: "AI / RAG Platform"
+---
+
+## Overview
+
+**GitHub Repository:** [https://github.com/muhammadwildanskyyy/my-library](https://github.com/muhammadwildanskyyy/my-library) *(Self-hosted via Docker Compose)*
+
+```bash
+git clone https://github.com/muhammadwildanskyyy/my-library.git
+```
+
+Standard "chat with your PDF" tools break down quickly once you manage dozens of technical books and research papers: dumping every chunk into a single flat vector index causes cross-topic noise, pure vector search misses exact keywords or acronyms, and naive RAG hallucinates whenever local documents lack the answer.
+
+**AI Librarian** (`my-library`) reimagines document research around a physical **Library → Shelf → Book** hierarchy. Built with a **FastAPI** asynchronous backend, **PostgreSQL + `pgvector`**, **LangGraph**, and an interactive **Next.js** reading desk, users can scope AI conversations to an entire library, a specific shelf, or a single book—backed by hybrid retrieval, cross-encoder reranking, automatic web search fallback, and real-time streamed responses with page citations.
+
+## Corrective RAG & System Architecture
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef api fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef rag fill:#4338ca,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef store fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    FE["Next.js Desk & Library UI<br/>Book Spine Shelves, PDF Reader & Streaming Chat"]:::ui
+    API["FastAPI Backend (Python 3.12)<br/>JWT Auth, SSE Streaming & Ingestion"]:::api
+
+    subgraph INGEST["Document Ingestion Pipeline"]
+        PDF["PDF Extractor<br/>PyMuPDF & pdfplumber"]:::api
+        CHUNK["Text Splitter & Embeddings<br/>Cloudinary File Storage"]:::api
+    end
+
+    subgraph CRAG["LangGraph Corrective RAG StateGraph"]
+        REFORM["1. History-Aware Query Reformulation"]:::rag
+        HYBRID["2. Hybrid EnsembleRetriever<br/>PGVector Semantic + PG Full-Text (RRF)"]:::rag
+        RERANK["3. FlashRank Cross-Encoder Rerank"]:::rag
+        DECIDE{"Relevant Docs<br/>Found?"}:::rag
+        WEB["4a. Tavily Web Search Fallback"]:::rag
+        GEN["4b. LCEL Streaming Generation<br/>+ Inline Page Citations"]:::rag
+    end
+
+    PG[("PostgreSQL 17 + pgvector<br/>Libraries, Shelves, Books & Vector Store")]:::store
+
+    FE <-->|REST + SSE Stream| API
+    API --> PDF --> CHUNK --> PG
+    API --> REFORM --> HYBRID --> RERANK --> DECIDE
+    HYBRID <--> PG
+    DECIDE -->|Yes| GEN
+    DECIDE -->|No| WEB --> GEN
+    GEN -->|Token Stream + References| FE
+```
+
+## Key Features
+
+- **Hierarchical Knowledge Scoping**: Organizes uploaded PDFs into nested **Libraries**, **Shelves** (with visual book spines and drag-and-drop management), and **Books**, enforcing strict metadata filters at retrieval time so answers stay grounded in the user's chosen scope.
+- **Hybrid Semantic + Full-Text Retrieval**: Pairs `pgvector` dense vector similarity with PostgreSQL native Full-Text Search inside an `EnsembleRetriever` using **Reciprocal Rank Fusion (RRF)** to capture both conceptual meaning and exact terminology.
+- **Fast Local Cross-Encoder Reranking**: Replaces slow, expensive per-document LLM grading loops with **FlashRank** cross-encoder reranking, compressing retrieved chunks to the highest-signal passages before generation.
+- **Corrective RAG with Tavily Web Fallback**: Orchestrated as a **LangGraph `StateGraph`**, the pipeline dynamically evaluates whether local documents satisfy the query and routes seamlessly to **Tavily** web search when local coverage is missing—clearly flagging web-augmented answers.
+- **Real-Time Streaming & Structured Citations**: Streams generated tokens to the Next.js chat panel while persisting structured `references` metadata (book title, page numbers, and snippets) per message inside PostgreSQL.
+- **Dual-Pane Research Desk UI**: Combines an embedded PDF reader (`BookReaderPanel`), scope metadata inspector, and conversational AI side-panel built with Next.js, TanStack Query, Zustand, and shadcn/ui.
+
+## Technical Deep Dive: Concurrency-Safe LangGraph `CorrectiveRAGPipeline`
+
+When scaling an async FastAPI server with a shared `CorrectiveRAGPipeline` instance, storing a scoped retriever (`library_id` / `shelf_id` / `book_id`) on `self` introduces subtle race conditions under concurrent user requests—where User B's scope overwrites User A's retriever mid-execution. Passing the scoped retriever inside each invocation's `RAGState` eliminates shared mutable state completely.
+
+```python
+# backend/app/infrastructure/ai/rag_pipeline.py
+class CorrectiveRAGPipeline:
+    def _build_graph(self) -> Any:
+        graph = StateGraph(RAGState)
+
+        graph.add_node("retrieve", self._retrieve_node)
+        graph.add_node("web_search", self._web_search_node)
+        graph.add_node("generate", self._generate_node)
+
+        graph.set_entry_point("retrieve")
+        graph.add_conditional_edges(
+            "retrieve",
+            self._decide_source,
+            {
+                "generate": "generate",
+                "web_search": "web_search",
+            },
+        )
+        graph.add_edge("web_search", "generate")
+        graph.add_edge("generate", END)
+        return graph.compile()
+
+    async def _retrieve_node(self, state: RAGState) -> dict:
+        # Scoped retriever is injected per-invocation in state to prevent
+        # race conditions when concurrent requests share one pipeline instance.
+        retriever = state.get("_retriever")
+        if retriever is None:
+            raise RuntimeError("[RAG] _retriever not set in state")
+
+        lc_history = self._to_langchain_messages(state.get("chat_history", []))
+        raw_docs: list[Document] = await retriever.ainvoke(
+            {"input": state["question"], "chat_history": lc_history}
+        )
+        ...
+```
+
+### Why This Matters
+Because the compiled LangGraph graph is stateless and every request carries its own scoped hybrid retriever in `RAGState`, the backend safely handles concurrent multi-user streaming chats across different libraries and books without re-compiling the graph or leaking document context across sessions.
+
+## Engineering Challenges & Learnings
+
+- **Eliminating LLM Grading Latency**: The initial Corrective RAG design graded each retrieved chunk with an LLM call, adding seconds of time-to-first-token latency. Switching to **FlashRank** cross-encoder reranking cut retrieval overhead dramatically while improving precision on technical terminology.
+- **Fixing Concurrent Pipeline Race Conditions**: Discovering and resolving shared retriever state during parallel streaming chats reinforced the importance of keeping LangGraph nodes pure and storing request-scoped dependencies inside state payloads.
+- **Full-Stack Containerized Orchestration**: Wiring `pgvector/pgvector:pg17`, Alembic migrations, Cloudinary PDF storage, FastAPI hot-reload, and Next.js inside `docker-compose.yml` + `Makefile` made onboarding and reproducing the entire AI stack effortless.

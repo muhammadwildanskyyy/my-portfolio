@@ -1,0 +1,123 @@
+---
+title: "Designing Fair Single-Elimination Brackets: Bit-Reversal BYE Seeding and Self-Linking Match Trees"
+publishedAt: "2026-12-01"
+summary: "Why naive sequential seeding creates unfair tournament brackets, and how to solve it with bit-reversal BYE distribution, balanced Pemasalan pool splitting, and a self-referencing PostgreSQL match tree that auto-advances winners."
+tag: "System Design"
+images:
+  - "/images/projects/tournament-bracket-system/bracket-canvas.png"
+---
+
+## Overview
+
+Generating a knockout tournament bracket looks deceptively simple when you have 4, 8, or 16 competitors. Every slot is filled, every match has two opponents, and the math is a clean power of two.
+
+Real-world martial arts tournaments rarely have exact power-of-two registrations. One weight class might have **5 athletes**, another **11**, and a mass-participation (*Pemasalan*) youth division might have **7 athletes** that must be split into small pools of at most 4 competitors.
+
+While building [Raja Score](/work/tournament-bracket-system), I designed a pure domain bracket generator paired with a self-referencing PostgreSQL match tree to make draws mathematically fair, atomic, and resilient to last-minute roster changes.
+
+## The Naive Seeding Trap
+
+Suppose 5 athletes register for a bracket. The smallest power-of-two tree is `8` (`3` rounds, `4` first-round matches), which means **3 BYEs** (automatic passes to Round 2) and only **1 actual Round 1 match**.
+
+If you assign slots sequentially (`[A vs B]`, `[C vs BYE]`, `[D vs BYE]`, `[E vs BYE]`), all BYEs cluster together on one side of the bracket—forcing the upper half to fight harder while the lower half gets an imbalanced path to the final.
+
+## Solution: Bit-Reversal Permutation for BYE Distribution
+
+To spread BYEs symmetrically across the entire tree, we fill every first-round **Blue Corner** first, then distribute remaining athletes into **Red Corners** using a **bit-reversal permutation** (`spreadOrder`):
+
+```typescript
+// src/server/domain/bracket.ts
+/** Bit-reversal permutation so BYEs are spread over the bracket instead of clustered. */
+const spreadOrder = (count: number): number[] => {
+  const bits = Math.log2(count);
+  return Array.from({ length: count }, (_, i) => {
+    let r = 0;
+    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+    return r;
+  });
+};
+
+// For 4 first-round matches (8-slot tree):
+// Binary indices: 00, 01, 10, 11 -> Reversed: 00 (0), 10 (2), 01 (1), 11 (3)
+// Red corners fill match 0 (top half), then match 2 (bottom half),
+// then match 1 (top half), then match 3 (bottom half)!
+```
+
+With 6 athletes in an 8-slot tree (`2` BYEs), Red corners fill Match 0 (top half) and Match 2 (bottom half)—placing **one BYE in the top half and one BYE in the bottom half** automatically!
+
+## Balanced Pool Splitting for *Pemasalan* Divisions
+
+In Indonesian *Pencak Silat* competitions, **Pemasalan** divisions cap brackets at `4` athletes per pool so young athletes compete in manageable 2-round mini-brackets.
+
+Splitting `7` athletes naively by chunks of 4 gives `[4, 3]`, while splitting `5` athletes naively gives `[4, 1]`—leaving one athlete alone with zero matches! Using balanced modulo distribution fixes that:
+
+```typescript
+// Splits items into balanced groups (e.g. 5 into 2 pools -> [3, 2], 7 into 2 -> [4, 3])
+export function splitIntoGroups<T>(items: T[], groupCount: number): T[][] {
+  if (items.length === 0 || groupCount <= 0) return [];
+  const count = Math.min(groupCount, items.length);
+  const baseSize = Math.floor(items.length / count);
+  const remainder = items.length % count;
+
+  const groups: T[][] = [];
+  let cursor = 0;
+  for (let i = 0; i < count; i++) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    groups.push(items.slice(cursor, cursor + size));
+    cursor += size;
+  }
+  return groups;
+}
+```
+
+## Modeling the Self-Linking Match Tree in PostgreSQL
+
+Once the pure domain engine computes all rounds and immediately advances Round 1 BYE winners into Round 2, every match persists cleanly as a **self-referencing binary tree** in Prisma:
+
+```mermaid
+flowchart LR
+    classDef r1 fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef r2 fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef fin fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    M1["R1 Match 1<br/>nextMatchCorner: BLUE"]:::r1 --> SF1["R2 Semifinal 1<br/>nextMatchCorner: BLUE"]:::r2
+    M2["R1 Match 2 (BYE)<br/>nextMatchCorner: RED"]:::r1 --> SF1
+    M3["R1 Match 3<br/>nextMatchCorner: BLUE"]:::r1 --> SF2["R2 Semifinal 2<br/>nextMatchCorner: RED"]:::r2
+    M4["R1 Match 4 (BYE)<br/>nextMatchCorner: RED"]:::r1 --> SF2
+    SF1 --> F["R3 Final"]:::fin
+    SF2 --> F
+```
+
+```prisma
+// prisma/schema.prisma
+model Match {
+  id              String       @id @default(cuid())
+  bracketId       String
+  round           Int
+  matchNumber     Int
+  blueCornerId    String?
+  redCornerId     String?
+  winnerId        String?
+  winMethod       String?      // "ANGKA", "TEKNIK", "MUTLAK", "DISKUALIFIKASI", "BYE"
+  status          MatchStatus  @default(PENDING)
+
+  // Tree pointer for O(1) winner auto-advancement
+  nextMatchId     String?
+  nextMatch       Match?       @relation("BracketTree", fields: [nextMatchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  previousMatches Match[]      @relation("BracketTree")
+  nextMatchCorner Corner?      // "BLUE" | "RED"
+}
+```
+
+When a referee records a winner on Match `i`, the service simply reads `match.nextMatchId` and `match.nextMatchCorner` and writes `winnerId` directly into the parent match's Blue or Red corner—automatically flipping the parent match from `PENDING` to `READY` once both corners are populated.
+
+## Protecting Live Competitions: Draft vs. Locked Brackets
+
+During tournament registration, organizers need to re-shuffle draws freely, but once a division starts competing, an accidental redraw would destroy live scores. Adding an `isLocked` flag (`lockedAt`) lets bulk regeneration skip locked brackets atomically while freely updating draft divisions inside a single Prisma transaction.
+
+## Key Takeaways
+
+- **Bit-reversal seeding (`spreadOrder`)** guarantees symmetrical BYE distribution across any power-of-two bracket with just 6 lines of math.
+- **Balanced group splitting** prevents orphan 1-athlete pools in multi-pool formats.
+- **Storing `nextMatchId` + `nextMatchCorner` directly on `Match`** turns live winner progression into a simple, bug-free O(1) update.
+- **Keep bracket generation pure** so edge cases (1 athlete, odd counts, pool splits, BYE auto-advancement) run in milliseconds inside unit tests.

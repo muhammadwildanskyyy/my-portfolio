@@ -1,0 +1,137 @@
+---
+title: "TOPEL-Modified Digital Pre-Reading Assessment for Autistic Children"
+publishedAt: "2026-12-02"
+summary: "A sensory-friendly, mobile-first web application implementing a modified TOPEL digital pre-reading assessment instrument for autistic children aged 4–8. Engineered with strict Clean Architecture, silent automatic scoring, calm ElevenLabs multilingual TTS guidance, therapist behavioral observation rubrics, and a protected admin analytics dashboard."
+images:
+  - "/images/projects/instrumen-asessmen/admin-analytics.png"
+  - "/images/projects/instrumen-asessmen/assessment-question.png"
+  - "/images/projects/instrumen-asessmen/behavior-observation.png"
+  - "/images/projects/instrumen-asessmen/result-summary.png"
+team:
+  - name: "Muhammad Wildan Yulio Ardana"
+    role: "Full-Stack TypeScript Engineer & Architect"
+    avatar: "/images/avatar.jpg"
+    linkedIn: "https://www.linkedin.com/in/muhammadwildanyulioardana"
+techStack:
+  - "Next.js"
+  - "TypeScript"
+  - "Clean Architecture"
+  - "TanStack Query"
+  - "Zustand"
+  - "Prisma"
+  - "PostgreSQL"
+  - "NextAuth"
+  - "ElevenLabs TTS"
+  - "Tailwind CSS"
+category: "EdTech / Accessibility"
+---
+
+## Overview
+
+*(Private clinical & educational research project — source repository and live deployment are private)*
+
+Early literacy screening for autistic children requires a very different design philosophy than conventional quiz apps. Bright gamified badges, loud sound effects, or flashing red/green feedback can trigger sensory overload and distort assessment accuracy. This application digitizes the **TOPEL-Modified Pre-Reading Assessment Instrument** (*Instrumen Asesmen Digital Pramembaca Modifikasi TOPEL*) for autistic children aged 4–8, accessed effortlessly via QR code on vertical Android smartphones alongside a teacher or therapist.
+
+The codebase enforces strict **Clean Architecture** separation (`domain`, `application`, `infrastructure`, `presentation`) inside Next.js App Router, pairing an autism-friendly low-stimulus interface with **silent automatic scoring**, calm **ElevenLabs Text-to-Speech** voice prompts, persistent multi-step session state, and structured therapist observation reports.
+
+## Clean Architecture & Assessment Flow
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef app fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef domain fill:#4338ca,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef infra fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    subgraph FLOW["7-Screen Mobile-First Assessment Flow"]
+        S1["1-2. Landing & Menu"] --> S2["3. Child Identity Form<br/>React Hook Form + Zod"]
+        S2 --> S3["4. Therapist Guide"]
+        S3 --> S4["5. 20 Pre-Reading Items<br/>2x2 Visual Grid + Calm TTS"]
+        S4 --> S5["6. Behavior Observation<br/>5 Likert Indicators"]
+        S5 --> S6["7. Result Summary<br/>& Classification"]
+    end
+
+    STORE["Zustand Persisted Store<br/>Refresh-Safe Session"]:::ui
+    QUERY["TanStack Query v5<br/>Questions & Submit Mutations"]:::ui
+
+    USECASE["Application Layer<br/>Use Cases & Zod DTOs"]:::app
+    SCORING["Pure Domain Layer<br/>AssessmentScoringService"]:::domain
+
+    PRISMA[("Infrastructure Layer<br/>Prisma + PostgreSQL")]:::infra
+    TTS["ElevenLabs TTS API<br/>+ Device Speech Fallback"]:::infra
+
+    S4 <--> STORE
+    S4 <--> TTS
+    S5 --> QUERY
+    QUERY --> USECASE
+    USECASE --> SCORING
+    USECASE --> PRISMA
+```
+
+## Key Features
+
+- **Autism-Friendly Sensory-Safe UX**: Uses calm off-white/slate surfaces, high-contrast typography, zero flashy animations, and oversized mobile touch targets (`>= 48x48px`) in a distraction-free 2x2 image grid tailored for vertical Android screens.
+- **20-Item TOPEL-Modified Pre-Reading Engine**: Evaluates three core early-literacy domains across 20 illustrated prompts—**Print Knowledge** (*Huruf* items 1–5 + *Konsep Cetak* items 6–7), **Phonological Awareness** (*Fonologi* items 8–13), and **Definitional Vocabulary** (*Kosakata* items 14–20).
+- **Silent Automatic Scoring & Response Tagging**: Evaluates every child tap silently (`1` or `0`) without celebratory popups or error flashes, while allowing the accompanying therapist to tag whether the response was *mandiri* (independent), *dengan bantuan* (assisted), or *tanpa respons* (no response).
+- **Calm Multilingual Voice Prompts with Fallback**: Streams slow, steady Indonesian voice instructions (`speed: 0.78`, `stability: 0.92`) from **ElevenLabs Multilingual v2** via `/api/tts` with HTTP caching, gracefully falling back to the device's built-in Indonesian speech synthesis if offline or unconfigured.
+- **Behavioral Observation & 3-Tier Classification**: Captures five behavioral Likert indicators (focus, sitting calmly, following instructions, answering prompts, eye contact; max 10 points) combined with the 20-point pre-reading score to compute automatic classifications: **Mandiri** (`>= 90%`), **Ringan** (`70%–89%`), or **Intervensi** (`< 70%`).
+- **Role-Protected Admin Dashboard**: Secured with **NextAuth v5** (`bcryptjs` credential hashing) so researchers and therapists can inspect historical `Assessment` records, aspect breakdowns, and per-item `rawAnswers` JSON logs.
+
+## Technical Deep Dive: Pure Domain Scoring Service
+
+To guarantee clinical scoring accuracy and zero coupling to React, Next.js, or Prisma, all evaluation rules live inside a framework-free domain service that maps raw responses into exact TOPEL aspect totals and intervention thresholds.
+
+```typescript
+// src/domain/services/assessment-scoring.service.ts
+export class AssessmentScoringService {
+  public static readonly MAX_HURUF_SCORE = 5;        // Items 1–5
+  public static readonly MAX_KONSEP_CETAK_SCORE = 2; // Items 6–7
+  public static readonly MAX_FONOLOGI_SCORE = 6;     // Items 8–13
+  public static readonly MAX_KOSAKATA_SCORE = 7;     // Items 14–20
+  public static readonly MAX_OBSERVATION_SCORE = 10;
+  public static readonly MAX_TOTAL_SCORE = 30;
+
+  public static readonly MANDIRI_MIN_SCORE = 27;     // >= 90% of 30
+  public static readonly RINGAN_MIN_SCORE = 21;      // 70% - 89% of 30
+
+  public static evaluateAnswer(
+    question: Question,
+    selectedOptionId: string,
+    responseNote: "mandiri" | "dengan_bantuan" | "tanpa_respons" = "mandiri"
+  ): QuestionAnswer {
+    if (responseNote === "tanpa_respons") {
+      return {
+        questionId: question.id,
+        questionNumber: question.number,
+        aspect: question.aspect,
+        selectedOptionId: "TANPA_RESPONS",
+        correctOptionId: question.correctOptionId,
+        isCorrect: false,
+        score: 0,
+        responseNote: "tanpa_respons",
+      };
+    }
+
+    const isCorrectOption = selectedOptionId === question.correctOptionId;
+    return {
+      questionId: question.id,
+      questionNumber: question.number,
+      aspect: question.aspect,
+      selectedOptionId,
+      correctOptionId: question.correctOptionId,
+      isCorrect: isCorrectOption,
+      score: isCorrectOption ? 1 : 0,
+      responseNote,
+    };
+  }
+}
+```
+
+### Why This Matters
+Separating scoring into pure TypeScript functions makes clinical rubric adjustments immediately testable and ensures identical calculation behavior between live client previews and server-side persistence in `SubmitAssessmentUseCase`.
+
+## Engineering Challenges & Learnings
+
+- **Resilience Against Accidental Mobile Refreshes**: During live sessions with young children, accidental taps or browser reloads happen frequently. Persisting the multi-step wizard state in **Zustand** (`localStorage`) while synchronizing server fetches and final submission through **TanStack Query v5** ensured zero lost assessments.
+- **Audio Reliability in Classroom Environments**: Schools often have spotty mobile data. Designing `/api/tts` to cache generated MP3 clips (`max-age=86400`) and return structured `fallback: true` signals on network failure allowed the client to fall back seamlessly to native browser speech synthesis without interrupting the child.
+- **Accessibility-First Engineering**: Designing around sensory sensitivity—removing visual noise, keeping navigation explicitly therapist-controlled, and calibrating TTS pacing—demonstrated how deeply UX constraints shape domain architecture.

@@ -1,0 +1,111 @@
+---
+title: "Zero-Trust Text-to-SQL for AI Financial Agents: Safe Views, SQL Guards, and Role Isolation"
+publishedAt: "2026-12-22"
+summary: "Prompt instructions alone will never protect a financial database from LLM prompt injection or accidental data leaks. Learn the three-layer Zero-Trust Text-to-SQL architecture used in Veltro: lexical SQL validation, tenant-isolated PostgreSQL Safe Views, and dedicated read-only database roles."
+tag: "AI Engineering"
+images:
+  - "/images/projects/personal-finance/overview-dashboard.png"
+---
+
+## Overview
+
+Giving an AI assistant access to your personal finance database unlocks genuinely useful workflows: *"How much did I spend on food this month excluding internal transfers?"* or *"What is my unrealized PnL across IDX stocks versus Bitcoin?"*
+
+The problem is that naive **Text-to-SQL** implementations are security disasters. Telling an LLM in a system prompt *"only write SELECT statements and never expose account numbers"* is **not a security boundary**. Prompt injection buried inside a merchant memo, a clever CTE (`WITH x AS (DELETE FROM ...)`), or a comma-join against raw tables can bypass fragile prompt-only rules in seconds.
+
+While engineering [Veltro (Personal Finance AI)](/work/personal-finance), I built a **Zero-Trust AI Financial Agent** architecture where the cloud LLM is treated as an untrusted client—never allowed to touch raw banking tables, never given write credentials, and never sent unmasked PII.
+
+## The Three-Layer Defense-in-Depth Model
+
+Instead of relying on a single filter, every AI-generated query must pass through three independent security layers before touching a single row of financial data:
+
+```mermaid
+flowchart LR
+    classDef untrusted fill:#6d28d9,stroke:#a78bfa,stroke-width:2px,color:#f8fafc;
+    classDef guard fill:#b91c1c,stroke:#f87171,stroke-width:2px,color:#f8fafc;
+    classDef db fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+
+    LLM["Cloud LLM<br/>Groq / Gemini"]:::untrusted
+    GUARD["Layer 1: SQL Guard<br/>Lexical & Structural Validator"]:::guard
+    ROLE["Layer 2: DB Role Isolation<br/>AGENT_READONLY Connection"]:::guard
+    VIEWS[("Layer 3: PostgreSQL Safe Views<br/>v_agent_safe_* + Tenant Filter")]:::db
+    PII["PII Sanitizer Middleware<br/>Masks Account Numbers & Names"]:::guard
+
+    LLM -->|Generated SQL| GUARD
+    GUARD -->|Validated SELECT| ROLE
+    ROLE -->|SELECT Only| VIEWS
+    VIEWS -->|Aggregated Rows| PII
+    PII -->|Safe Context| LLM
+```
+
+### Layer 1: Application-Level SQL Guard
+
+Before any SQL string ever leaves Node.js, it is validated against strict allowlists and lexical rules. Notice why simple regex checks like `sql.startsWith("SELECT")` fail: PostgreSQL supports dollar-quoted strings (`$$...$$`), escaped literals (`E'...'`), double-quoted identifier smuggling, stacked statements (`;`), and implicit comma-joins (`FROM v_agent_safe_transactions, users`).
+
+Here is the core guard logic from Veltro's infrastructure layer:
+
+```typescript
+// src/infrastructure/llm/sql-guard.ts
+const ALLOWED_RELATIONS = new Set([
+  "v_agent_safe_transactions",
+  "v_agent_safe_accounts",
+  "v_agent_safe_holdings",
+  "v_agent_safe_categories",
+  "market_prices_cache",
+]);
+
+const FORBIDDEN_RAW_TABLES = new Set([
+  "accounts",
+  "transactions",
+  "categories",
+  "portfolio_holdings",
+  "investment_trades",
+  "users",
+]);
+
+export function validateSafeReadOnlySql(rawSql: string): string {
+  if (rawSql.includes('"')) {
+    throw new UnsafeQueryError('Double-quoted identifiers (") are forbidden.');
+  }
+  if (rawSql.includes("\\")) {
+    throw new UnsafeQueryError("Backslash escape characters (\\) are forbidden.");
+  }
+  if (/(?:^|[^a-zA-Z0-9_])[eE]\s*'/.test(rawSql) || /\b[uU]&\s*'/.test(rawSql)) {
+    throw new UnsafeQueryError("PostgreSQL escaped string literals are forbidden.");
+  }
+  if (/\$[a-zA-Z0-9_]*\$/.test(rawSql)) {
+    throw new UnsafeQueryError("Dollar-quoted string literals ($...$) are forbidden.");
+  }
+  // Also rejects comma-joins inside FROM clauses, DDL/DML keywords,
+  // multiple statements, and any relation outside ALLOWED_RELATIONS.
+  return normalizedSql;
+}
+```
+
+Rejecting comma-joins inside `FROM` clauses forces explicit `JOIN` syntax, making relation extraction deterministic so every referenced table or view can be verified against `ALLOWED_RELATIONS`.
+
+### Layer 2: Least-Privilege Database Roles
+
+Even if a future bug ever slipped past the TypeScript validator, PostgreSQL itself enforces hard boundaries. The application maintains two completely separate Neon Serverless connection pools:
+
+- **`DATABASE_URL_ADMIN`**: Used exclusively by authenticated ledger mutations (email webhook ingestion, trade recording, account reconciliation).
+- **`DATABASE_URL_AGENT_READONLY`**: Connected as a restricted `AGENT_READONLY` role whose `GRANT` permissions only allow `SELECT` on curated views—with zero `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, or direct access to raw tables like `users` or `accounts`.
+
+### Layer 3: Anonymized Safe Views & PII Sanitization
+
+In personal finance, raw tables contain real bank account numbers, counterparty names, and email metadata. The AI does not need your exact BRI account number to calculate your monthly savings rate.
+
+By exposing only **Safe Views** (`v_agent_safe_transactions`, `v_agent_safe_accounts`, `v_agent_safe_holdings`) scoped by tenant isolation and running query outputs through a **PII Sanitizer Middleware**, sensitive identifiers are stripped before results are returned to the LLM for natural-language summarization.
+
+## Bonus: Deterministic Parsing vs. LLM Parsing
+
+A subtle architectural lesson from Veltro is knowing **when NOT to use an LLM**. For recurring bank notifications (Bank Jago, BRImo, Stockbit trade PDFs), calling an LLM on every email is slow, costly, and leaks raw banking statements to third-party APIs.
+
+Instead, Veltro uses **deterministic Regex + HTML + `unpdf` parsers** for automated ingestion—executing in under 5ms at zero token cost—while reserving cloud LLMs strictly for unstructured tasks like ad-hoc financial Q&A and camera receipt OCR.
+
+## Key Takeaways
+
+- **Never rely on system prompts for database security.** Treat LLM-generated SQL the same way you treat untrusted user input.
+- **Pair application allowlists with database-level role isolation.** If the database role physically lacks write permissions and raw table grants, prompt injection cannot escalate privileges.
+- **Keep raw PII out of LLM prompts.** Expose anonymized views and sanitize responses before synthesis.
+- **Use deterministic code wherever formats are predictable**, and reserve LLMs for genuinely unstructured reasoning.

@@ -1,0 +1,106 @@
+---
+title: "Bridging Async Rust and SwiftUI with UniFFI: Building a Panic-Free macOS Developer HUD"
+publishedAt: "2026-12-08"
+summary: "How to pair a native SwiftUI macOS interface with a 5-crate hexagonal Rust core using Mozilla UniFFI. Covers workspace-wide zero-panic Clippy lints, Tokio broadcast snapshots, and packaging a self-contained Homebrew Cask app."
+tag: "Systems Programming"
+images:
+  - "/images/projects/runline/cover-showcase.png"
+---
+
+## Overview
+
+Electron makes cross-platform desktop apps easy, but for a **macOS Notch HUD & Menu Bar companion** that sits quietly in the background all day monitoring Docker containers, listening ports, local databases, local LLMs, and Git/CI pipelines, shipping an entire Chromium runtime feels painfully heavy.
+
+On the other hand, writing complex Docker daemon event listeners (`bollard`), vendored `libgit2` scanners, TCP wire-level database probes, and a companion CLI purely in Swift is tedious and hard to share across binaries.
+
+When building [Runline](/work/runline), I chose the best of both worlds: **SwiftUI** strictly as a thin, native macOS presentation layer, backed by a **5-crate asynchronous Rust workspace** bridged via **Mozilla UniFFI**.
+
+## Why a Hexagonal 5-Crate Workspace?
+
+Splitting the Rust core into focused crates prevents UI concerns, FFI glue, and OS-specific probes from bleeding into business logic:
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef ffi fill:#7c3aed,stroke:#a78bfa,stroke-width:2px,color:#f8fafc;
+    classDef core fill:#0f766e,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc;
+    classDef adapter fill:#b45309,stroke:#fbbf24,stroke-width:2px,color:#f8fafc;
+
+    SWIFT["SwiftUI macOS App"]:::ui
+    CLI["crates/cli (runline CLI)"]:::ui
+    FFI["crates/ffi (UniFFI Bindings)"]:::ffi
+    SVC["crates/service (RunlineService)"]:::core
+    DOM["crates/domain (Entities & Port Traits)"]:::core
+    ADP["crates/adapters (Docker, Git, Keychain, Telemetry)"]:::adapter
+
+    SWIFT <--> FFI --> SVC
+    CLI <-->|Unix Socket IPC| SVC
+    SVC --> DOM
+    SVC --> ADP
+```
+
+- **`crates/domain`**: Pure entities (`Container`, `PortProcess`, `DbHealth`, `AppSnapshot`) and async trait ports with zero I/O dependencies.
+- **`crates/adapters`**: Concrete implementations using `bollard` (Docker/Colima/OrbStack), `git2` (vendored `libgit2`), `keyring` (Apple Keychain), and macOS system telemetry.
+- **`crates/service`**: Orchestrates background pollers, Docker event streams, timers, and state broadcasting via `tokio::sync::RwLock` and `broadcast::Sender`.
+- **`crates/ffi`**: Exposes clean UniFFI enums, records, and async methods compiled into a static library (`librunline_core.a`) consumed directly by Swift.
+- **`crates/cli`**: Provides the `runline` command-line tool and `zsh` shell build-timer hooks over a Unix domain socket.
+
+## Enforcing Zero-Panic Rust Across the Workspace
+
+A background menu bar agent crashing silently with a Rust `panic!` across an FFI boundary will tear down the entire SwiftUI process. Rather than relying on code review alone, Runline bans panics at compile time in the root `Cargo.toml`:
+
+```toml
+# Cargo.toml
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+```
+
+This single workspace rule forces every adapter—from parsing macOS memory pressure to reading Docker socket events—to propagate typed errors via `thiserror` and degrade gracefully into UI status indicators (`StatusLevel::Warn` / `StatusLevel::Error`) rather than crashing.
+
+## Snapshot Broadcasting Over the FFI Boundary
+
+Instead of having SwiftUI pull dozens of fragmented endpoints on separate timers, `RunlineService` owns one canonical `AppState` and pushes immutable `AppSnapshot` updates through a Tokio broadcast channel:
+
+```rust
+// crates/service/src/lib.rs
+pub struct ServicePorts {
+    pub config: Arc<dyn ConfigPort>,
+    pub docker: Arc<dyn DockerPort>,
+    pub ports: Arc<dyn PortScannerPort>,
+    pub databases: Arc<dyn DbProbePort>,
+    pub llm: Arc<dyn LlmPort>,
+    pub cicd: Arc<dyn CiProviderPort>,
+    pub git: Arc<dyn GitScannerPort>,
+    pub telemetry: Arc<dyn SystemTelemetryPort>,
+    pub secrets: Arc<dyn SecretStorePort>,
+    pub launch_agent: Arc<dyn LaunchAgentPort>,
+}
+
+pub struct RunlineService {
+    ports: ServicePorts,
+    state: RwLock<AppState>,
+    tx: broadcast::Sender<AppSnapshot>,
+    alert_tx: broadcast::Sender<AlertEvent>,
+    cancel_token: CancellationToken,
+}
+```
+
+### Why This Pattern Works So Well
+1. **Zero UI Thread Blocking**: All Docker API calls, `git2` scans, and TCP wire probes run on Tokio's multithreaded runtime; SwiftUI simply renders the latest snapshot.
+2. **Deterministic Lifecycle Cleanup**: A shared `CancellationToken` cleanly drains background tasks when the user quits the app.
+3. **100% Shared Core Between GUI & CLI**: Because `crates/ffi` maps domain enums (`FfiContainerState`, `FfiStatusLevel`) directly from `crates/domain`, both the Notch HUD and the `runline` CLI stay completely in sync.
+
+## Self-Contained Homebrew Distribution
+
+A major UX hurdle for Rust + Swift projects is asking users to install Cargo or Xcode just to try the tool. By compiling `librunline_core.a` for `aarch64-apple-darwin`, generating Swift UniFFI bindings in `make app`, bundling the `runline` CLI inside `Runline.app`, and publishing a Homebrew Cask tap (`brew install --cask muhammadwildanskyyy/runline/runline`), end users get a tiny, native macOS binary with zero runtime prerequisites.
+
+## Key Takeaways
+
+- **UniFFI makes Rust + SwiftUI genuinely practical**: Keep Swift focused on native macOS polish (Notch geometry, animations, Menu Bar) and let Rust own concurrency, networking, and systems telemetry.
+- **Turn `unwrap_used` and `panic` into compile errors** for any Rust library embedded inside a desktop host process.
+- **Broadcast immutable snapshots** across FFI boundaries to keep frontend state predictable and race-free.
